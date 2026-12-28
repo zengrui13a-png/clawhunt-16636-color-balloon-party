@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Color Balloon Party - Starter</title><style>
+*{box-sizing:border-box}
+/* touch-action/user-select off on the play surface so multi-touch grabs
+   are not turned into zoom/scroll/long-press gestures (pointercancel);
+   the settlement overlay re-enables pan-y scrolling below. */
+html,body{margin:0;height:100%;height:100dvh;overflow:hidden;font-family:system-ui,sans-serif;background:#141a2e;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#game-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#hud{position:absolute;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) 10px calc(14px + env(safe-area-inset-left,0px));display:flex;gap:18px;align-items:center;background:rgba(0,0,0,.35);z-index:2;flex-wrap:wrap}
+#hud>*{min-width:0}
+#target-swatch{width:34px;height:34px;border-radius:50%;border:3px solid #fff;display:inline-block;vertical-align:middle}
+/* Wrap + cap width: 4 score cards must not overflow a 320-375px HUD. */
+#scores{display:flex;gap:10px;flex-wrap:wrap;max-width:100%}.score{background:rgba(255,255,255,.14);padding:6px 10px;border-radius:8px;min-width:0}.score small{display:block;opacity:.8}
+/* border-box + safe-area outside the height budget: the tappable zone
+   stays >=48px (>44px minimum) even on short landscape screens. */
+#zones{position:absolute;left:0;right:0;bottom:0;height:calc(max(22%,48px) + env(safe-area-inset-bottom,0px));height:calc(max(22dvh,48px) + env(safe-area-inset-bottom,0px));min-height:calc(48px + env(safe-area-inset-bottom,0px));display:flex;z-index:2;padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+#vignette{position:absolute;inset:0;pointer-events:none;z-index:1}
+#fx{position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden}
+#ranking{width:min(320px,calc(100vw - 64px));min-width:0;max-width:100%}
+/* Explicit color/font/padding: UA button text (dark ButtonText) does not
+   inherit body's #fff and was unreadable on the dark background, and no
+   global button padding may leak in and squeeze narrow-screen zones. */
+.zone{flex:1;min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;color:#fff;font:inherit;font-weight:700;padding:6px 4px;border:0;border-top:2px solid rgba(255,255,255,.35);border-radius:0;background:rgba(255,255,255,.10);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+.zone+.zone{border-left:1px solid rgba(255,255,255,.25)}
+#settlement{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.65);z-index:3;overflow-y:auto;touch-action:pan-y;user-select:text;-webkit-user-select:text;padding:calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px))}
+/* Scoped to #restart only — a bare `button{}` rule leaks its padding
+   and radius into the .zone touch buttons. */
+#restart{font:inherit;font-size:18px;padding:10px 22px;border-radius:8px;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid #ffe082;outline-offset:2px}
+</style></head><body>
+<canvas id="game-canvas"></canvas>
+<div id="vignette"></div>
+<div id="hud"><div>Target: <span id="target-swatch" aria-hidden="true"></span> <b id="target-name">-</b></div>
+<div>Balloon: <b id="balloon-color">-</b></div><div>Time: <b id="timer">60</b>s</div><div>Round: <b id="round">0</b></div><div id="scores"></div></div>
+<div id="zones"><button type="button" class="zone" aria-label="Player 1 grab">P1</button><button type="button" class="zone" aria-label="Player 2 grab">P2</button><button type="button" class="zone" aria-label="Player 3 grab">P3</button><button type="button" class="zone" aria-label="Player 4 grab">P4</button></div>
+<div id="fx"></div>
+<div id="settlement" role="dialog" aria-modal="true" aria-labelledby="winner"><h1 id="winner"></h1><ol id="ranking"></ol><button type="button" id="restart">Play again (R)</button></div>
+<script src="../vendor/playcanvas.min.js"></script><script src="game.js"></script></body></html>
