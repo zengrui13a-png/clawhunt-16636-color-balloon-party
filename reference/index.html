@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Color Balloon Party</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #0b1026;
+      color: #fff;
+      /* Multi-touch grab game: never let the browser turn a grab into
+         double-tap zoom / scroll / long-press menu / text selection,
+         which fires pointercancel and drops or cross-talks inputs.
+         Scrollable modal cards re-enable pan-y below. */
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #game-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background: radial-gradient(ellipse at 50% 48%, transparent 50%, rgba(4, 6, 20, .58) 100%);
+      transition: none;
+    }
+    /* Match/bomb glow: static inset shadows on overlay pseudo-elements,
+       faded with opacity (compositor) instead of transitioning the
+       full-screen box-shadow itself, which repainted a 70-90px blur
+       every frame against the WebGL frame budget. */
+    #vignette::before, #vignette::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      transition: opacity .18s;
+      pointer-events: none;
+    }
+    #vignette::before { box-shadow: inset 0 0 70px rgba(255, 224, 130, .24); }
+    #vignette::after { box-shadow: inset 0 0 90px rgba(239, 83, 80, .42); }
+    body.match #vignette::before { opacity: 1; }
+    body.bomb-active #vignette::after { opacity: 1; }
+    body.screen-shake #game-canvas { animation: canvasShake .26s ease-in-out; }
+    /* scale(1.04) in every keyframe (incl. 0/100) overscans the canvas
+       so the ±5px translate never exposes the page background at an
+       edge; interpolating from scale(1) would still gap mid-shake. */
+    @keyframes canvasShake {
+      0%, 100% { transform: translate(0, 0) scale(1.04); }
+      20% { transform: translate(-5px, 2px) scale(1.04); }
+      50% { transform: translate(5px, -2px) scale(1.04); }
+      80% { transform: translate(-3px, 1px) scale(1.04); }
+    }
+    #hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 4px calc(14px + env(safe-area-inset-left, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 2;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(8, 10, 28, .86) 0%, rgba(8, 10, 28, .45) 65%, rgba(8, 10, 28, 0) 100%);
+    }
+    #hud-top {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    /* Only HUD-top children take pointer events. #target-spotlight and
+       everything in it (target card, match hint, rule cue) must stay
+       pointer-events:none so an invisible hint never intercepts a
+       touch meant for the play field / zones below. */
+    #hud-top > * { pointer-events: auto; }
+    .card {
+      background: rgba(255, 255, 255, .09);
+      border: 1px solid rgba(255, 255, 255, .18);
+      border-radius: 15px;
+      padding: 6px 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .label { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; opacity: .76; font-weight: 800; }
+
+    /* Prominent center Target spotlight directly above the 3D balloon */
+    #target-spotlight {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    #target-card {
+      pointer-events: none;
+      position: relative;
+      isolation: isolate;
+      background: linear-gradient(160deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .07));
+      border: 2px solid rgba(255, 255, 255, .32);
+      border-radius: 99px;
+      padding: 8px 22px 8px 12px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .48);
+      gap: 13px;
+      transition: border-color .18s, transform .18s;
+    }
+    /* Match (::after) and golden (::before) ring/glow live on static
+       pseudo-element shadows faded by opacity, not a box-shadow
+       transition repainting a 38-40px blur each frame. z-index:-1
+       keeps them above the card background but below its text;
+       golden stacks above match, as the old cascade had it. */
+    #target-card::before, #target-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      opacity: 0;
+      transition: opacity .18s;
+      pointer-events: none;
+    }
+    #target-card::after {
+      z-index: -2;
+      background: linear-gradient(135deg, rgba(255, 224, 130, .28), rgba(255, 179, 0, .18));
+      box-shadow: 0 0 0 3px rgba(255, 224, 130, .85), 0 0 38px rgba(255, 213, 79, .78);
+    }
+    #target-card::before {
+      z-index: -1;
+      box-shadow: 0 0 0 3px #ffd54f, 0 0 40px rgba(255, 193, 7, .85);
+    }
+    body.match #target-card::after { opacity: 1; }
+    body.golden-active #target-card::before { opacity: 1; }
+    #target-card.target-swap { animation: targetSwap .42s cubic-bezier(.2, 1.8, .4, 1); }
+    @keyframes targetSwap {
+      0% { transform: scale(.86); border-color: #4fc3f7; }
+      55% { transform: scale(1.1); border-color: #ffe082; }
+      100% { transform: scale(1); }
+    }
+    body.match #target-card {
+      border-color: #ffe082;
+      transform: scale(1.06);
+    }
+    body.golden-active #target-card {
+      border-color: #ffd54f;
+    }
+    #target-swatch {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 3px solid #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 900;
+      color: #fff;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, .88);
+      box-shadow: inset -7px -9px 14px rgba(0, 0, 0, .28), inset 6px 7px 12px rgba(255, 255, 255, .45), 0 4px 14px rgba(0, 0, 0, .45);
+      transition: background .15s;
+      flex-shrink: 0;
+    }
+    #target-meta { display: flex; flex-direction: column; line-height: 1.1; }
+    #target-meta .label { font-size: 11px; color: #ffe082; opacity: .95; }
+    #target-main { font-size: 26px; font-weight: 900; letter-spacing: .02em; text-transform: capitalize; }
+    #match-hint {
+      /* Explicit: even at opacity 0 (non-match) this must never
+         intercept touches. See #hud-top > * note above. */
+      pointer-events: none;
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: .06em;
+      padding: 5px 12px;
+      border-radius: 99px;
+      background: linear-gradient(135deg, #ffe082, #ffb300);
+      color: #231600;
+      opacity: 0;
+      transform: scale(.85);
+      transition: opacity .14s, transform .14s;
+      white-space: nowrap;
+    }
+    body.match #match-hint { opacity: 1; transform: scale(1); animation: blink .45s ease-in-out infinite alternate; }
+    @keyframes blink { from { transform: scale(1); } to { transform: scale(1.1); } }
+
+    #balloon-swatch {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 2.5px solid #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 900;
+      color: #fff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, .85);
+      box-shadow: inset -4px -6px 10px rgba(0, 0, 0, .28), inset 4px 5px 8px rgba(255, 255, 255, .4);
+      transition: background .15s;
+      flex-shrink: 0;
+    }
+    body.hide-symbols #target-swatch,
+    body.hide-symbols #balloon-swatch { font-size: 0; }
+    body.hide-symbols #target-symbol,
+    body.hide-symbols #balloon-symbol { display: none; }
+    #balloon-color { font-size: 16px; text-transform: capitalize; }
+    #balloon-card { position: relative; overflow: hidden; padding-bottom: 9px; }
+    #beat-bar-bg {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 3px;
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, .14);
+      overflow: hidden;
+    }
+    #beat-bar {
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #4fc3f7, #ffe082);
+    }
+    body.match #beat-bar { background: linear-gradient(90deg, #ffe082, #ffca28); }
+    body.frozen-active #beat-bar { background: linear-gradient(90deg, #80deea, #e0f7fa); }
+
+    #rule-cue {
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 800;
+      padding: 4px 15px;
+      border-radius: 99px;
+      background: rgba(14, 20, 46, .78);
+      border: 1px solid rgba(255, 255, 255, .2);
+      color: rgba(255, 255, 255, .92);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
+      transition: background .15s, border-color .15s, color .15s, transform .15s;
+    }
+    #rule-cue.cue-match {
+      background: linear-gradient(135deg, rgba(255, 224, 130, .96), rgba(255, 179, 0, .96));
+      border-color: #fff3cd;
+      color: #231600;
+      transform: scale(1.03);
+      box-shadow: 0 6px 24px rgba(255, 193, 7, .6);
+    }
+    #rule-cue.cue-bomb {
+      background: linear-gradient(135deg, #ff5252, #b71c1c);
+      border-color: #ffcdd2;
+      color: #fff;
+      animation: blink .35s ease-in-out infinite alternate;
+    }
+    #rule-cue.cue-freeze {
+      background: linear-gradient(135deg, #80deea, #0288d1);
+      border-color: #e0f7fa;
+      color: #032030;
+    }
+    #rule-cue.cue-gold {
+      background: linear-gradient(135deg, #ffe082, #ff8f00);
+      border-color: #fff;
+      color: #251700;
+    }
+    #rule-cue .mini-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    #timer-wrap { flex-direction: column; align-items: flex-start; gap: 4px; min-width: 132px; }
+    #timer { font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1; }
+    #mode-tag {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, .16);
+      color: #ffe082;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+    #timer-bar-bg { width: 100%; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+    #timer-bar {
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #4fc3f7, #81c784, #ffd54f);
+      transition: width .2s linear;
+    }
+    body.urgent #timer { color: #ff8a80; animation: blink .4s ease-in-out infinite alternate; }
+    body.urgent #timer-bar { background: linear-gradient(90deg, #e53935, #ff7043); }
+    #scores { display: flex; gap: 8px; margin-left: auto; }
+    .score {
+      position: relative;
+      background: rgba(255, 255, 255, .09);
+      border: 1px solid rgba(255, 255, 255, .16);
+      border-top: 4px solid var(--pc, #fff);
+      padding: 4px 11px 5px;
+      border-radius: 13px;
+      text-align: center;
+      min-width: 68px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, .3);
+    }
+    .score .pname { font-size: 10px; font-weight: 800; letter-spacing: .06em; color: var(--pc); white-space: nowrap; }
+    .score b { display: block; font-size: 22px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .score small { opacity: .82; font-weight: 700; font-size: 11px; }
+    .score .combo {
+      position: absolute;
+      top: -10px;
+      right: -6px;
+      background: linear-gradient(135deg, #ff7043, #e53935);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 900;
+      padding: 2px 7px;
+      border-radius: 99px;
+      box-shadow: 0 4px 12px rgba(229, 57, 53, .55);
+      transform: rotate(6deg);
+    }
+    .score .combo:empty { display: none; }
+    .score.pop { animation: pop .38s cubic-bezier(.2, 2.2, .4, 1); }
+    .score.shake { animation: shake .38s ease-in-out; }
+    .score.leader { border-color: #ffe082; box-shadow: 0 0 18px rgba(255, 213, 79, .45); }
+    .score.fever { box-shadow: 0 0 24px rgba(255, 112, 67, .75); }
+    @keyframes pop { 40% { transform: scale(1.22) translateY(-4px); } }
+    @keyframes shake {
+      20% { transform: translateX(-6px); }
+      45% { transform: translateX(6px); }
+      70% { transform: translateX(-4px); }
+    }
+    #hud-actions { display: flex; gap: 6px; align-items: center; }
+    .hud-btn {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .02em;
+      padding: 7px 11px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, .24);
+      background: rgba(255, 255, 255, .11);
+      color: #fff;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, .28);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background .15s, border-color .15s, transform .1s;
+    }
+    .hud-btn:hover { background: rgba(255, 255, 255, .2); border-color: rgba(255, 224, 130, .65); transform: translateY(-1px); }
+    .hud-btn:active { transform: scale(.97); }
+    #zones {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      /* border-box: bottom padding + safe-area sit OUTSIDE the zone
+         height budget, and the zone itself never drops below 48px
+         (>44px minimum touch target) on short landscape screens. */
+      height: calc(max(19%, 48px) + 12px + env(safe-area-inset-bottom, 0px));
+      height: calc(max(19dvh, 48px) + 12px + env(safe-area-inset-bottom, 0px));
+      display: flex;
+      gap: 10px;
+      padding: 0 calc(12px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+      z-index: 2;
+    }
+    .zone {
+      /* Fallback player colour until game.js sets --pc inline, so the
+         static P1-P4 labels are visible on first paint / JS failure. */
+      --pc: #8ab4ff;
+      font: inherit;
+      color: #fff;
+      position: relative;
+      isolation: isolate;
+      flex: 1;
+      /* min-width:0 lets 4 zones shrink on narrow screens instead of
+         the nowrap label forcing player 4 off-screen. No
+         overflow:hidden here: it would clip the glow pseudo below. */
+      min-width: 0;
+      min-height: 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 20px;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 34%, transparent), color-mix(in srgb, var(--pc) 14%, transparent));
+      border: 2px solid color-mix(in srgb, var(--pc) 65%, transparent);
+      font-weight: 900;
+      font-size: 18px;
+      letter-spacing: .04em;
+      white-space: nowrap;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      cursor: pointer;
+      transition: transform .08s, background .12s, border-color .15s;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .55);
+    }
+    /* Match (::after) / press-flash (::before) glow: static shadows
+       faded by opacity instead of a box-shadow transition. */
+    .zone::before, .zone::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      opacity: 0;
+      transition: opacity .12s;
+      pointer-events: none;
+    }
+    .zone::after {
+      z-index: -2;
+      box-shadow: 0 0 18px color-mix(in srgb, var(--pc) 45%, rgba(255, 224, 130, .4));
+    }
+    .zone::before {
+      z-index: -1;
+      box-shadow: 0 0 30px color-mix(in srgb, var(--pc) 70%, transparent);
+    }
+    .zone small { font-size: 12px; opacity: .9; font-weight: 700; }
+    body.match .zone {
+      border-color: rgba(255, 224, 130, .92);
+    }
+    body.match .zone::after { opacity: 1; }
+    .zone:active, .zone.flash {
+      transform: scale(.965);
+      background: color-mix(in srgb, var(--pc) 62%, transparent);
+    }
+    .zone:active::before, .zone.flash::before { opacity: 1; }
+    .zone.wrong { animation: shake .38s ease-in-out; background: rgba(229, 57, 53, .52); }
+    #fx { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+    .float {
+      position: absolute;
+      font-size: 34px;
+      font-weight: 900;
+      white-space: nowrap;
+      -webkit-text-stroke: 1.5px rgba(8, 10, 26, .85);
+      text-shadow: 0 3px 10px rgba(0, 0, 0, .92), 0 0 18px rgba(0, 0, 0, .65);
+      animation: rise .95s cubic-bezier(.2, .8, .3, 1) forwards;
+      transform: translate(-50%, -50%);
+    }
+    .float .rt {
+      display: block;
+      font-size: 13px;
+      font-weight: 800;
+      color: #ffe082;
+      -webkit-text-stroke: 0;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, .95);
+    }
+    @keyframes rise {
+      0% { opacity: 0; transform: translate(-50%, -30%) scale(.65); }
+      18% { opacity: 1; transform: translate(-50%, -62%) scale(1.22); }
+      80% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-50%, -185%) scale(1); }
+    }
+    .particle {
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      animation: burst .8s cubic-bezier(.15, .8, .4, 1) forwards;
+    }
+    @keyframes burst {
+      0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+      100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.4); }
+    }
+    .ring {
+      position: absolute;
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 5px solid #fff;
+      transform: translate(-50%, -50%);
+      animation: ring .55s ease-out forwards;
+    }
+    @keyframes ring { from { opacity: .95; scale: .35; } to { opacity: 0; scale: 2.6; } }
+    #settlement, #settings-modal, #help-modal {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5, 7, 22, .68);
+      backdrop-filter: blur(6px);
+      z-index: 5;
+      padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+    }
+    #settings-modal, #help-modal { z-index: 6; }
+    #settle-card, #settings-card, #help-card {
+      background: linear-gradient(165deg, rgba(28, 34, 68, .95), rgba(14, 18, 42, .95));
+      border: 1px solid rgba(255, 255, 255, .26);
+      border-radius: 24px;
+      padding: 24px 32px 26px;
+      text-align: center;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, .62);
+      animation: cardin .4s cubic-bezier(.2, 1.5, .35, 1);
+      max-width: 100%;
+    }
+    /* Cards are the one scrollable surface: re-enable vertical pan
+       (and text selection) that the body touch-action:none removes. */
+    #settle-card, #settings-card, #help-card {
+      touch-action: pan-y;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    #settle-card { max-height: 94vh; max-height: 94dvh; overflow-y: auto; }
+    #settings-card, #help-card {
+      width: min(560px, 100%);
+      max-height: 94vh;
+      max-height: 94dvh;
+      overflow-y: auto;
+      text-align: left;
+      padding: 18px 24px 20px;
+    }
+    @keyframes cardin { from { opacity: 0; transform: translateY(32px) scale(.92); } }
+    #winner { margin: 0 0 4px; font-size: 38px; letter-spacing: .01em; text-shadow: 0 4px 24px rgba(255, 213, 79, .45); }
+    #settle-sub { opacity: .82; font-weight: 700; margin-bottom: 14px; font-size: 14px; }
+    #ranking { list-style: none; margin: 0 0 20px; padding: 0; width: min(320px, calc(100vw - 64px)); min-width: 0; }
+    #ranking li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      font-size: 20px;
+      font-weight: 800;
+      padding: 9px 16px;
+      margin: 7px 0;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, .1);
+      border-left: 6px solid var(--pc, #fff);
+      animation: slidein .35s cubic-bezier(.2, 1.35, .4, 1) both;
+      animation-delay: calc(var(--i) * .06s);
+    }
+    #ranking li.leader-row {
+      background: linear-gradient(90deg, rgba(255, 213, 79, .38), rgba(255, 255, 255, .1));
+      font-size: 22px;
+    }
+    .rk-right { display: inline-flex; align-items: baseline; gap: 8px; }
+    .rk-meta { font-size: 12px; font-weight: 700; opacity: .75; }
+    @keyframes slidein { from { opacity: 0; transform: translateX(-28px); } }
+    .settle-actions, .opt-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .btn-primary {
+      font: inherit;
+      font-size: 15px;
+      font-weight: 900;
+      padding: 10px 24px;
+      border-radius: 99px;
+      border: 0;
+      cursor: pointer;
+      color: #231a00;
+      background: linear-gradient(135deg, #ffe082, #ffb300);
+      box-shadow: 0 10px 26px rgba(255, 179, 0, .42);
+      /* No box-shadow transition anywhere (see #vignette note). */
+      transition: transform .12s;
+    }
+    .btn-primary:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 14px 32px rgba(255, 179, 0, .55); }
+    .btn-primary:active { transform: scale(.97); }
+    .btn-secondary {
+      font: inherit;
+      font-size: 14px;
+      font-weight: 800;
+      padding: 9px 18px;
+      border-radius: 99px;
+      border: 1px solid rgba(255, 255, 255, .26);
+      background: rgba(255, 255, 255, .1);
+      color: #fff;
+      cursor: pointer;
+      transition: background .12s, border-color .12s;
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, .2); border-color: rgba(255, 224, 130, .65); }
+    .opt-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .opt-head h2 { margin: 0; font-size: 20px; }
+    .opt-group { margin-bottom: 10px; }
+    .opt-label { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .8; margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; }
+    .opt-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .pill {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 6px 11px;
+      border-radius: 11px;
+      border: 1px solid rgba(255, 255, 255, .2);
+      background: rgba(255, 255, 255, .07);
+      color: #fff;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background .12s, border-color .12s, transform .08s;
+    }
+    .pill:hover { background: rgba(255, 255, 255, .15); }
+    .pill.active {
+      background: rgba(255, 224, 130, .24);
+      border-color: #ffe082;
+      color: #ffe082;
+      box-shadow: 0 0 14px rgba(255, 213, 79, .28);
+    }
+    .pill.listening {
+      background: rgba(79, 195, 247, .28);
+      border-color: #4fc3f7;
+      color: #e1f5fe;
+      animation: blink .45s ease-in-out infinite alternate;
+    }
+    .key-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    .key-btn {
+      flex-direction: column;
+      justify-content: center;
+      padding: 6px 5px;
+      gap: 2px;
+      border-top: 3px solid var(--pc, #fff);
+    }
+    .key-btn .kp { font-size: 10px; color: var(--pc); font-weight: 800; }
+    .key-btn .kv { font-size: 14px; font-weight: 900; }
+    .link-btn {
+      background: none;
+      border: 0;
+      color: #80deea;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      padding: 0;
+      text-decoration: underline;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .dots { display: inline-flex; gap: 3px; }
+    .dots i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255, 255, 255, .5); }
+    .opt-desc { font-size: 12px; opacity: .8; margin-top: 4px; min-height: 15px; }
+    .opt-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+    .opt-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .toggle-lbl { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .toggle-lbl input { width: 15px; height: 15px; accent-color: #ffb300; }
+    .help-step {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      background: rgba(255, 255, 255, .07);
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 14px;
+      padding: 11px 14px;
+      margin-bottom: 10px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .help-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #ffe082, #ffb300);
+      color: #231600;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .help-step b { color: #ffe082; }
+    button:focus-visible, .zone:focus-visible { outline: 3px solid #ffe082; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      /* animation:none, never a near-zero duration: infinite animations
+         (blink) at .01ms become a strobe. Floating score text (.float)
+         has no animation to run, so it simply stays readable in place
+         until game.js removes it after ~1s. */
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .float { opacity: 1; transform: translate(-50%, -50%); }
+      #ranking li { opacity: 1; }
+    }
+    @media (max-width: 760px) {
+      #hud { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 2px calc(10px + env(safe-area-inset-left, 0px)); gap: 5px; }
+      #hud-top { gap: 6px; }
+      .card { padding: 4px 8px; gap: 6px; border-radius: 12px; }
+      #balloon-swatch { width: 24px; height: 24px; font-size: 12px; }
+      #balloon-color { font-size: 14px; }
+      #target-card { padding: 6px 14px 6px 9px; gap: 9px; }
+      #target-swatch { width: 36px; height: 36px; font-size: 17px; }
+      #target-main { font-size: 19px; }
+      #match-hint { font-size: 11px; padding: 3px 9px; }
+      #timer { font-size: 16px; }
+      #timer-wrap { min-width: 104px; flex: 1; }
+      #hud-actions { order: 4; gap: 4px; }
+      .hud-btn { padding: 5px 7px; font-size: 12px; }
+      .hud-btn .btn-text { display: none; }
+      #scores { order: 3; flex: 1; min-width: 0; margin-left: 0; gap: 5px; }
+      .score { flex: 1; min-width: 0; padding: 2px 5px; }
+      .score .pname { font-size: 8px; }
+      .score b { font-size: 17px; }
+      #rule-cue { font-size: 11px; padding: 3px 11px; }
+      #zones { height: calc(max(18%, 48px) + 8px + env(safe-area-inset-bottom, 0px)); height: calc(max(18dvh, 48px) + 8px + env(safe-area-inset-bottom, 0px)); gap: 6px; padding: 0 calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+      .zone { font-size: 15px; border-radius: 14px; }
+      #settle-card { padding: 16px 14px 18px; }
+      #ranking { width: min(320px, calc(100vw - 60px)); }
+      #winner { font-size: 30px; }
+      .key-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .opt-two-col { grid-template-columns: 1fr; }
+    }
+    /* Short / landscape screens: the HUD must not eat the play field and
+       the settlement card (ranking + restart) must fit without scrolling. */
+    @media (max-height: 540px) {
+      #hud { padding-top: calc(6px + env(safe-area-inset-top, 0px)); gap: 4px; }
+      #hud-top { gap: 6px; }
+      .card { padding: 3px 8px; gap: 6px; border-radius: 12px; }
+      #balloon-swatch { width: 22px; height: 22px; font-size: 11px; }
+      #balloon-color { font-size: 13px; }
+      #timer { font-size: 15px; }
+      #timer-wrap { min-width: 104px; }
+      .score { min-width: 52px; padding: 2px 7px 3px; }
+      .score .pname { font-size: 8px; }
+      .score b { font-size: 16px; }
+      .score small { display: none; }
+      .hud-btn { padding: 5px 7px; font-size: 11px; }
+      .hud-btn .btn-text { display: none; }
+      #target-card { padding: 4px 14px 4px 8px; gap: 8px; }
+      #target-swatch { width: 30px; height: 30px; font-size: 15px; }
+      #target-main { font-size: 17px; }
+      #match-hint { font-size: 10px; padding: 2px 8px; }
+      #rule-cue { display: none; }
+      /* Landscape phones (~360-390px tall, ~21px bottom safe area):
+         padding+safe-area are added outside the 17dvh/48px zone
+         budget, so the tappable zone stays >=48px instead of being
+         squeezed to ~35px. */
+      #zones { height: calc(max(17%, 48px) + 8px + env(safe-area-inset-bottom, 0px)); height: calc(max(17dvh, 48px) + 8px + env(safe-area-inset-bottom, 0px)); gap: 6px; padding: 0 calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+      .zone { font-size: 14px; border-radius: 14px; }
+      #settle-card, #settings-card, #help-card { padding: 12px 18px 14px; }
+      #winner { font-size: 24px; }
+      #settle-sub { margin-bottom: 6px; font-size: 12px; }
+      #ranking { margin-bottom: 10px; }
+      #ranking li { font-size: 15px; padding: 4px 12px; margin: 4px 0; }
+      #ranking li.leader-row { font-size: 16px; }
+      .btn-primary { padding: 8px 18px; font-size: 14px; }
+      .btn-secondary { padding: 7px 14px; font-size: 13px; }
+      .help-step { padding: 7px 10px; margin-bottom: 6px; font-size: 12px; }
+    }
+    /* No min-height condition: narrow AND short (e.g. 360x500) needs
+       these compact rules too. This block sits after
+       max-height:540px so it wins where both match. */
+    @media (max-width: 380px) {
+      #hud { padding-left: calc(8px + env(safe-area-inset-left, 0px)); padding-right: calc(8px + env(safe-area-inset-right, 0px)); }
+      #target-card { padding: 5px 10px 5px 7px; gap: 7px; }
+      #target-main { font-size: 17px; }
+      .zone { font-size: 13px; }
+      #ranking li { font-size: 16px; padding: 7px 10px; gap: 8px; }
+    }
+    /* Narrow AND short: balloon+timer+4 scores+actions cannot share
+       one row. min-width:0 alone lets flex shrink everything onto one
+       squeezed row instead of wrapping (and the old 52px score floor
+       overflowed past the right edge), so give scores their own
+       full-width row; actions wrap below them. */
+    @media (max-width: 440px) and (max-height: 540px) {
+      #scores { flex: 1 1 100%; order: 3; }
+      #hud-actions { order: 4; }
+      .score { min-width: 0; }
+      #timer-wrap { min-width: 0; }
+    }
+    /* Order matters: hide key hints for coarse pointers / narrow
+       widths FIRST, then re-show them for fine-pointer short windows.
+       Reversed, the equal-specificity hide rule won at e.g. 480x500
+       on desktop and the deliberately kept key hint vanished. */
+    @media (pointer: coarse), (max-width: 520px) {
+      .zone small, .score small { display: none; }
+    }
+    @media (max-height: 540px) and (pointer: fine) {
+      .zone small { display: block; font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="vignette"></div>
+  <div id="hud">
+    <div id="hud-top">
+      <div class="card" id="balloon-card">
+        <span id="balloon-swatch" aria-hidden="true"></span>
+        <span><span class="label">Balloon</span><br><b id="balloon-color">-</b> <b id="balloon-symbol"></b></span>
+        <div id="beat-bar-bg" aria-hidden="true"><div id="beat-bar"></div></div>
+      </div>
+      <div class="card" id="timer-wrap">
+        <span class="label">Time <b id="timer">60</b>s · Round <b id="round">0</b><span id="mode-tag"></span></span>
+        <div id="timer-bar-bg"><div id="timer-bar"></div></div>
+      </div>
+      <div id="scores"></div>
+      <div id="hud-actions">
+        <!-- aria-labels are load-bearing: narrow/short screens hide
+             .btn-text, and pause/mute labels are rewritten by game.js,
+             so the accessible name must not depend on visible text. -->
+        <button type="button" id="help-btn" class="hud-btn" aria-label="How to Play" title="How to Play"><span aria-hidden="true">❓</span> <span class="btn-text">Help</span></button>
+        <button type="button" id="pause-btn" class="hud-btn" aria-label="Pause or Resume" aria-pressed="false" title="Pause / Resume"><span aria-hidden="true">⏸</span></button>
+        <button type="button" id="mute" class="hud-btn" aria-label="Toggle Sound" aria-pressed="false" title="Toggle Sound (M)"><span aria-hidden="true">🔊</span> <span class="btn-text">Sound</span></button>
+        <button type="button" id="settings-btn" class="hud-btn" aria-label="Options and Key Bindings" title="Options & Key Bindings"><span aria-hidden="true">⚙</span> <span class="btn-text">Options</span></button>
+      </div>
+    </div>
+    <div id="target-spotlight">
+      <div class="card" id="target-card">
+        <span id="target-swatch" aria-hidden="true"></span>
+        <div id="target-meta">
+          <span class="label">Target Color</span>
+          <span id="target-main"><b id="target-name">-</b> <b id="target-symbol"></b></span>
+        </div>
+        <span id="match-hint">GRAB!</span>
+      </div>
+      <div id="rule-cue" aria-live="polite"></div>
+    </div>
+  </div>
+  <div id="zones">
+    <!-- Static P1-P4 fallback labels; game.js overwrites with
+         "Pn TAP / key X" once it runs. -->
+    <button type="button" class="zone" aria-label="Player 1 grab">P1</button>
+    <button type="button" class="zone" aria-label="Player 2 grab">P2</button>
+    <button type="button" class="zone" aria-label="Player 3 grab">P3</button>
+    <button type="button" class="zone" aria-label="Player 4 grab">P4</button>
+  </div>
+  <div id="fx"></div>
+  <div id="settlement" role="dialog" aria-modal="true" aria-labelledby="winner">
+    <div id="settle-card">
+      <h1 id="winner"></h1>
+      <div id="settle-sub">Final ranking</div>
+      <ol id="ranking"></ol>
+      <div class="settle-actions">
+        <button type="button" id="restart" class="btn-primary">Play again (R)</button>
+        <button type="button" id="settle-settings" class="btn-secondary">⚙ Options &amp; Keys</button>
+      </div>
+    </div>
+  </div>
+  <div id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div id="help-card">
+      <div class="opt-head">
+        <h2 id="help-title">❓ How to Play (3 Easy Steps)</h2>
+        <button type="button" id="help-close" class="hud-btn" aria-label="Close">✕</button>
+      </div>
+      <div class="help-step">
+        <span class="help-num">1</span>
+        <div><b>Watch the big TARGET Color</b> at the top-center of the screen (e.g. <b>Red ●</b>).</div>
+      </div>
+      <div class="help-step">
+        <span class="help-num">2</span>
+        <div><b>Wait for the 3D balloon to match it</b>: the balloon cycles colors on a beat. <b>Don't press</b> when colors differ — wait for the match and the glowing <b>golden ring</b>!</div>
+      </div>
+      <div class="help-step">
+        <span class="help-num">3</span>
+        <div><b>Press your key (or tap your bottom zone) fast!</b><br>Correct grab scores <b>+1</b> and builds combos; wrong press costs <b>-1</b>. Highest score when time runs out wins! Extra modes in <b>⚙ Options</b>: <b>Fever Rush</b> (speeds up, Golden ★ +2) and <b>Bomb Party</b> (don't press on 💣 -2, Golden ★ +2, Freeze ❄️ slow-mo).<br>Current keys: <span id="help-keys-summary"></span> (customizable in <b>⚙ Options</b>).</div>
+      </div>
+      <div class="opt-actions">
+        <button type="button" id="help-ok" class="btn-primary">Got it, let's play!</button>
+        <button type="button" id="help-open-opt" class="btn-secondary">⚙ Customize Keys &amp; Color Tempo</button>
+      </div>
+    </div>
+  </div>
+  <div id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="opt-title">
+    <div id="settings-card">
+      <div class="opt-head">
+        <h2 id="opt-title">⚙ Game Options &amp; Key Bindings</h2>
+        <button type="button" id="opt-close" class="hud-btn" aria-label="Close">✕</button>
+      </div>
+      <div class="opt-group">
+        <span class="opt-label" id="opt-mode-label">Game Mode</span>
+        <div class="opt-pills" id="opt-mode" role="group" aria-labelledby="opt-mode-label"></div>
+        <div class="opt-desc" id="opt-mode-desc"></div>
+      </div>
+      <div class="opt-group">
+        <span class="opt-label" id="opt-palette-label">Color Palette</span>
+        <div class="opt-pills" id="opt-palette" role="group" aria-labelledby="opt-palette-label"></div>
+      </div>
+      <div class="opt-group">
+        <span class="opt-label">
+          <span id="opt-keys-label">Custom Key Bindings (click player, then press any key)</span>
+          <button type="button" id="opt-reset-keys" class="link-btn">Reset A/L/V/N</button>
+        </span>
+        <div class="key-grid" id="opt-keys" role="group" aria-labelledby="opt-keys-label"></div>
+        <div class="opt-desc" id="opt-keys-hint">Supports letters, digits, arrows, or Space. Collisions swap automatically.</div>
+      </div>
+      <div class="opt-two-col">
+        <div class="opt-group">
+          <span class="opt-label" id="opt-players-label">Players</span>
+          <div class="opt-pills" id="opt-players" role="group" aria-labelledby="opt-players-label"></div>
+        </div>
+        <div class="opt-group">
+          <span class="opt-label" id="opt-duration-label">Match Duration</span>
+          <div class="opt-pills" id="opt-duration" role="group" aria-labelledby="opt-duration-label"></div>
+        </div>
+      </div>
+      <div class="opt-group">
+        <span class="opt-label" id="opt-interval-label">Color Tempo</span>
+        <div class="opt-pills" id="opt-interval" role="group" aria-labelledby="opt-interval-label"></div>
+      </div>
+      <div class="opt-group opt-row">
+        <label class="toggle-lbl"><input type="checkbox" id="opt-symbols" checked> Colorblind shapes (● ▲ ■ ◆)</label>
+        <label class="toggle-lbl"><input type="checkbox" id="opt-sound" checked> Sound effects</label>
+      </div>
+      <div class="opt-actions">
+        <button type="button" id="opt-apply" class="btn-primary">Apply &amp; Start Match</button>
+        <button type="button" id="opt-cancel" class="btn-secondary">Resume</button>
+      </div>
+    </div>
+  </div>
+  <script src="../vendor/playcanvas.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
