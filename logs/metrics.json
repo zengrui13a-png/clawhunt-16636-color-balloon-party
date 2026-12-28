@@ -1,0 +1,57 @@
+{
+  "runId": "2026-12-28T17-57-18.825Z-12944",
+  "target": "reference",
+  "timestamp": "2026-12-28T17:58:35.450Z",
+  "nodeVersion": "v24.22.1",
+  "playwrightVersion": "1.66.1",
+  "chromiumVersion": "161.0.8219.4",
+  "engineVersion": "2.25.0",
+  "seed": 42,
+  "loadMs": 113,
+  "consoleErrors": 0,
+  "externalRequests": 0,
+  "finalState": {
+    "implemented": true,
+    "engineError": false,
+    "seed": 42,
+    "duration": 10,
+    "players": 4,
+    "mode": "classic",
+    "palette": "classic",
+    "keys": [
+      "A",
+      "L",
+      "V",
+      "N"
+    ],
+    "scores": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "streaks": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "targetColor": "red",
+    "currentColor": "green",
+    "isTarget": false,
+    "round": 2,
+    "playing": true,
+    "paused": false,
+    "timeLeft": 9.8,
+    "sequence": [
+      "blue",
+      "green"
+    ],
+    "sequenceTimes": [
+      296,
+      423
+    ],
+    "loadMs": 113,
+    "engineVersion": "2.25.0"
+  }
+}

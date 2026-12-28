@@ -1,0 +1,30 @@
+# Verification run
+Timestamp: 2026-12-28T17:41:25.815Z
+RunId: 2026-12-28T17-39-31.451Z-9429
+Target: reference
+Node: v24.22.1
+Playwright: 1.66.1
+Chromium: 161.0.8219.4
+PlayCanvas: 2.25.0
+Seed: 42
+
+Running 12 tests using 1 worker
+
+  ✓   1 tests/playwright/game.spec.ts:208:1 › 01 R1 target press scores +1 (2.4s)
+  ✓   2 tests/playwright/game.spec.ts:233:1 › 02 R1 wrong press scores -1 (3.0s)
+  ✓   3 tests/playwright/game.spec.ts:274:1 › 03 R1 simultaneous presses do not cross keys (2.9s)
+  ✓   4 tests/playwright/game.spec.ts:304:1 › 04 R2 fixed seed reproducible, different seed differs (20.7s)
+  ✓   5 tests/playwright/game.spec.ts:348:1 › 05 R2 colour rhythm lower and upper bounds (6.5s)
+  ✓   6 tests/playwright/game.spec.ts:391:1 › 06 R3 settlement sorted ranking, input locked (10.0s)
+  ✓   7 tests/playwright/game.spec.ts:447:1 › 07 R3 restart clears scores (5.4s)
+  ✓   8 tests/playwright/game.spec.ts:480:1 › 08 R4 two-player ignores P3/P4, hides zones (7.1s)
+  ✓   9 tests/playwright/game.spec.ts:532:1 › 09 R4 four-player keys P3 and P4 (3.0s)
+  ✓  10 tests/playwright/game.spec.ts:547:1 › 10 R4 touch zone tap scores that player (4.6s)
+  ✓  11 tests/playwright/game.spec.ts:567:1 › 11 R5 offline PlayCanvas v2 canvas, no external/errors (5.3s)
+  ✓  12 tests/playwright/game.spec.ts:735:1 › 12 R5 HUD matches internal state (1.4s)
+
+  12 passed (1.2m)
+
+ConsoleErrors: 0
+ExternalRequests: 0
+ExitCode: 0

@@ -1,0 +1,49 @@
+{
+  "runId": "2026-12-28T17-39-31.451Z-9429",
+  "startedAt": "2026-12-28T17:39:31.451Z",
+  "ok": true,
+  "states": [
+    {
+      "state": "01-starter",
+      "target": "starter",
+      "exitCode": 1,
+      "summary": "12 failed",
+      "stats": {
+        "expected": 0,
+        "unexpected": 12,
+        "skipped": 0,
+        "flaky": 0
+      },
+      "error": null,
+      "runId": "2026-12-28T17-39-31.451Z-9429"
+    },
+    {
+      "state": "02-partial-fix",
+      "target": "partial-tmp",
+      "exitCode": 1,
+      "summary": "1 failed, 11 passed",
+      "stats": {
+        "expected": 11,
+        "unexpected": 1,
+        "skipped": 0,
+        "flaky": 0
+      },
+      "error": null,
+      "runId": "2026-12-28T17-39-31.451Z-9429"
+    },
+    {
+      "state": "03-reference",
+      "target": "reference",
+      "exitCode": 0,
+      "summary": "12 passed",
+      "stats": {
+        "expected": 12,
+        "unexpected": 0,
+        "skipped": 0,
+        "flaky": 0
+      },
+      "error": null,
+      "runId": "2026-12-28T17-39-31.451Z-9429"
+    }
+  ]
+}
